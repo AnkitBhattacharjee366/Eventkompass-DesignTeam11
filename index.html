@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <title>EventKompass</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { background-color:#f8f9fa; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .hero { background-color:#fff; padding:48px 0; text-align:center; }
+    .hero-title { font-size:2rem; font-weight:700; color:#222; margin-bottom:8px; }
+    .card-compact .card-body { padding:0.8rem; }
+    footer { background:#fff; border-top:1px solid #e9ecef; padding:18px 0; margin-top:30px; }
+    .nav-link { cursor:pointer; }
+    .small-muted { color:#6c757d; font-size:0.9rem; }
+    .btn-primary-big { background:#1916b5; border-color:#1916b5; color:#fff; font-weight:600; }
+  </style>
+</head>
+<body>
+
+  <!-- NAV -->
+  <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom">
+    <div class="container">
+      <a class="navbar-brand d-flex align-items-center" onclick="navigate('home')">
+        <img src="logo.png" alt="EventKompass" height="70" onerror="this.style.display='none'">
+      </a>
+
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navMenu">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+
+      <div class="collapse navbar-collapse" id="navMenu">
+        <ul class="navbar-nav ms-auto mb-2 mb-lg-0 align-items-lg-center" id="mainNav">
+          <li class="nav-item"><a class="nav-link" onclick="navigate('home')">Home</a></li>
+          <li class="nav-item"><a class="nav-link" onclick="navigate('about')">About Us</a></li>
+          <li class="nav-item"><a class="nav-link" onclick="navigate('register')">Register Event / Login</a></li>
+          <li class="nav-item"><a class="nav-link" onclick="navigate('careers')">Careers</a></li>
+          <li class="nav-item"><a class="nav-link" onclick="navigate('press')">Press</a></li>
+          <li class="nav-item"><a class="nav-link" onclick="navigate('contact')">Contact Us</a></li>
+          <li class="nav-item"><a id="adminLink" class="nav-link d-none" onclick="navigate('admin')">Admin</a></li>
+          <li class="nav-item ms-3">
+          </li>
+        </ul>
+      </div>
+    </div>
+  </nav>
+
+  <!-- MAIN APP -->
+  <main class="container my-4" id="app">
+    <!-- content rendered here -->
+  </main>
+
+  <footer>
+    <div class="container text-center small-muted">
+      © 2025 EventKompass EventBooking. All rights reserved.
+    </div>
+  </footer>
+
+  <!-- EmailJS -->
+  <script type="text/javascript" src="https://cdn.emailjs.com/sdk/3.2.0/email.min.js"></script>
+  <script>
+    (function(){
+      emailjs.init("YOUR_PUBLIC_KEY"); // replace with your EmailJS public key
+    })();
+  </script>
+
+<script>
+/* ------------- Simple single-file SPA + local DB ------------- */
+
+const SEED_EVENTS = [
+  { id: -1, title: "Rock Night Berlin", category: "Festivent", type: "Konzert", city: "Berlin", venue: "Max-Schmeling-Halle", date: "15.01.2026", status: "approved", ownerEmail: "admin@eventkompass.local", description: "A rocking night." },
+  { id: -2, title: "Hamburg Hafenfest", category: "Festivent", type: "Festival", city: "Hamburg", venue: "Landungsbrücken", date: "01.05.2026", status: "approved", ownerEmail: "admin@eventkompass.local", description: "Harbour festival." },
+  { id: -3, title: "München City Beats", category: "Festivent", type: "Party", city: "München", venue: "Kultfabrik", date: "10.03.2026", status: "approved", ownerEmail: "admin@eventkompass.local", description: "City party." }
+];
+
+const STORAGE_KEYS = { USERS: 'ek_users', EVENTS: 'ek_events', CURRENT: 'ek_current', CONTACTS: 'ek_contacts' };
+
+// initialize storage
+(function initStorage(){
+  if (!localStorage.getItem(STORAGE_KEYS.USERS)) {
+    const admin = { email: 'admin@eventkompass.local', passHash: sha256('adminpassword'), role: 'admin' };
+    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify([admin]));
+  }
+  if (!localStorage.getItem(STORAGE_KEYS.EVENTS)) localStorage.setItem(STORAGE_KEYS.EVENTS, JSON.stringify(SEED_EVENTS));
+  if (!localStorage.getItem(STORAGE_KEYS.CONTACTS)) localStorage.setItem(STORAGE_KEYS.CONTACTS, JSON.stringify([]));
+})();
+
+function sha256(str){ let h=0; for(let i=0;i<str.length;i++){ h=((h<<5)-h)+str.charCodeAt(i); h|=0; } return ('00000000'+(h>>>0).toString(16)).slice(-8); }
+function loadUsers(){ return JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS)||"[]"); }
+function saveUsers(u){ localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(u)); }
+function loadEvents(){ return JSON.parse(localStorage.getItem(STORAGE_KEYS.EVENTS)||"[]"); }
+function saveEvents(e){ localStorage.setItem(STORAGE_KEYS.EVENTS, JSON.stringify(e)); }
+function loadContacts(){ return JSON.parse(localStorage.getItem(STORAGE_KEYS.CONTACTS)||"[]"); }
+function saveContacts(c){ localStorage.setItem(STORAGE_KEYS.CONTACTS, JSON.stringify(c)); }
+function currentUser(){ const email=localStorage.getItem(STORAGE_KEYS.CURRENT); if(!email) return null; return loadUsers().find(u=>u.email===email)||null; }
+function setCurrentUser(email){ if(email) localStorage.setItem(STORAGE_KEYS.CURRENT,email); else localStorage.removeItem(STORAGE_KEYS.CURRENT); renderAuthState(); }
+function ensureIdForEvent(){ const evs=loadEvents(); const max=evs.reduce((m,e)=>Math.max(m,e.id||0),0); return max+1; }
+function isoToDmy(iso){ if(!iso) return ''; const p=iso.split('-'); return `${p[2]}.${p[1]}.${p[0]}`; }
+function escapeHtml(s){ return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+/* ---------- Routing / rendering ---------- */
+
+function navigate(page,opts={}){ window.location.hash='#'+page; render(); }
+window.addEventListener('hashchange', render);
+
+function render(){
+  const page=(window.location.hash||'#home').replace('#','');
+  const container=document.getElementById('app');
+  switch(page){
+    case 'home': container.innerHTML=renderHome(); attachHomeEvents(); break;
+    case 'about': container.innerHTML=renderAbout(); break;
+    case 'register': container.innerHTML=renderRegister(); attachRegisterEvents(); break;
+    case 'careers': container.innerHTML=renderCareers(); break;
+    case 'press': container.innerHTML=renderPress(); break;
+    case 'contact': container.innerHTML=renderContact(); break;
+    case 'admin':
+      if(!currentUser()||currentUser().role!=='admin'){ container.innerHTML=renderForbidden(); }
+      else { container.innerHTML=renderAdmin(); attachAdminEvents(); }
+      break;
+    default: container.innerHTML='<div class="alert alert-warning">Seite nicht gefunden</div>'; break;
+  }
+  renderAuthState();
+}
+
+/* ---------- Auth UI state ---------- */
+
+function renderAuthState(){
+  const curr=currentUser();
+  const loginBtn=document.getElementById('loginBtnNav');
+  const logoutBtn=document.getElementById('logoutBtnNav');
+  const adminLink=document.getElementById('adminLink');
+
+  if(curr){
+    loginBtn.classList.add('d-none');
+    logoutBtn.classList.remove('d-none');
+  } else {
+    loginBtn.classList.remove('d-none');
+    logoutBtn.classList.add('d-none');
+  }
+  adminLink.classList.toggle('d-none', !(curr&&curr.role==='admin'));
+}
+
+/* ---------- Pages ---------- */
+
+function renderHome(){
+  return `
+  <section class="hero mb-4">
+    <h1 class="hero-title">Deutschland bucht Events mit EventKompass!</h1>
+    <p class="small-muted mb-3">Find events near you or explore new cities – concerts, sports, dining and career fairs in one place.</p>
+    <div class="container">
+      <div class="card mb-3">
+        <div class="card-body">
+          <div class="row g-2">
+            <div class="col-md-5"><input id="home-city" class="form-control" placeholder="Stadt auswählen (z. B. Berlin, Hamburg, München)"></div>
+            <div class="col-md-5"><input id="home-type" class="form-control" placeholder="Art des Events (Konzert, Sport, Essen, Karriere …)"></div>
+            <div class="col-md-2"><button id="home-search" class="btn btn-primary w-100 btn-primary-big">Events finden</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section>
+    <h2>Vorschläge</h2>
+    <p id="home-msg" class="text-muted">Gib oben deine Stadt und die gewünschte Event-Art ein und klicke auf „Events finden“.</p>
+    <div id="home-results" class="row g-3"></div>
+  </section>
+  `;
+}
+
+function attachHomeEvents(){
+  document.getElementById('home-search').addEventListener('click',()=>{
+    const city=document.getElementById('home-city').value.trim().toLowerCase();
+    const type=document.getElementById('home-type').value.trim().toLowerCase();
+    const all=loadEvents();
+    const filtered=all.filter(e=>e.status==='approved' &&
+      (city? e.city.toLowerCase().includes(city):true) &&
+      (type? e.type.toLowerCase().includes(type)||e.category.toLowerCase().includes(type):true)
+    );
+    const results=document.getElementById('home-results');
+    const msg=document.getElementById('home-msg');
+    results.innerHTML='';
+    if(filtered.length===0){ msg.textContent='Keine passenden Events gefunden. Probiere eine andere Stadt oder eine andere Event-Art.'; return; }
+    msg.textContent=`EventKompass hat ${filtered.length} passende Events gefunden:`;
+    filtered.forEach(ev=>{
+      const col=document.createElement('div'); col.className='col-md-6 col-lg-4';
+      col.innerHTML=`<div class="card h-100 shadow-sm">
+        <div class="card-body">
+          <h5 class="card-title">${escapeHtml(ev.title)}</h5>
+          <p class="card-text mb-1">
+            Kategorie: <strong>${escapeHtml(ev.category)}</strong><br>
+            Stadt: ${escapeHtml(ev.city)}<br>
+            Ort: ${escapeHtml(ev.venue)}<br>
+            Datum: ${escapeHtml(ev.date)}
+          </p>
+          <div class="d-grid">
+            <button class="btn btn-outline-primary btn-sm" onclick="bookDemo('${encodeURIComponent(ev.title)}')">Jetzt buchen</button>
+          </div>
+        </div>
+      </div>`;
+      results.appendChild(col);
+    });
+  });
+  document.getElementById('home-search').click();
+}
+
+/* ---------- About ---------- */
+function renderAbout(){ 
+  return `
+  <div class="card p-4">
+    <h2>About EventKompass</h2>
+    <p>
+      EventKompass is your all-in-one guide to discovering and booking the best events across Germany—fast, simple, and personalized. 
+      Whether you’re looking for a big night out, a matchday experience, a great place to eat, or a professional networking opportunity, 
+      we bring the most relevant options to you in one easy platform.
+    </p>
+
+    <h4>Our Mission</h4>
+    <p>
+      We help people find events they genuinely care about, without the endless searching across different websites. 
+      With smart location-based suggestions and flexible region selection, EventKompass makes it effortless to plan experiences—nearby or anywhere in the country.
+    </p>
+
+    <h4>What We Do</h4>
+    <p>EventKompass is organized into four focused sections, so you can jump straight to what you want:</p>
+    <ul>
+      <li><strong>Festivent</strong> – Concerts, parties, and festivals</li>
+      <li><strong>Sports</strong> – Regional and national sporting events with ticket booking</li>
+      <li><strong>Dining</strong> – Restaurant discovery and reservations in your city or beyond</li>
+      <li><strong>Career Info</strong> – Career fairs, workshops, and professional events</li>
+    </ul>
+
+    <h4>Why EventKompass is Different</h4>
+    <ul>
+      <li><strong>Location-aware recommendations:</strong> Automatically prioritize events near your current city.</li>
+      <li><strong>Explore beyond your city:</strong> Switch regions manually for trips to Berlin, Munich, Hamburg, etc.</li>
+      <li><strong>One platform, four lifestyles:</strong> Entertainment, sports, food, and career growth—organized in one place.</li>
+      <li><strong>Built for quick decisions:</strong> Clear categories, tailored suggestions, and streamlined booking help you plan in minutes.</li>
+    </ul>
+
+    <h4>Our Promise</h4>
+    <p>
+      No matter where you are in Germany—or where you’re heading—EventKompass points you to the right experiences and helps you book them with confidence. 
+      Find your next plan. Follow your interests. Let EventKompass lead the way.
+    </p>
+
+ 
+    <h4>Champions of our success story</h4>
+    <p>
+      EventKompass is driven by a simple idea: help people discover and book the best experiences across Germany—without the hassle. 
+      From local recommendations based on your current location to exploring events in any region you choose, we’re building a platform 
+      that makes planning your next outing fast, personal, and reliable.
+    </p>
+    <p>
+      With every feature we ship and every partnership we add, our constant goal is to redefine how people find events—so you spend 
+      less time searching and more time enjoying.
+    </p>
+
+    <h4>Meet the founders behind EventKompass</h4>
+    <p><strong>Ankit Bhattacharjee</strong><br>Co-Founder</p>
+    <p><strong>Shiva</strong><br>Co-Founder</p>
+  </div>
+
+`;
+}
+
+
+
+/* ---------- Register / Login ---------- */
+
+function renderRegister(){ 
+  return `
+  <div class="row">
+    <div class="col-md-7">
+      <h2>Register Event</h2>
+      <form id="ownerForm" class="card p-3">
+        <h5>Account (Customer)</h5>
+        <div class="mb-2"><input id="owner-email" class="form-control" placeholder="E-Mail" required></div>
+        <div class="mb-3"><input id="owner-pass" type="password" class="form-control" placeholder="Passwort" required></div>
+        <h5>Event Details</h5>
+        <div class="mb-2"><input id="ev-title" class="form-control" placeholder="Event Title" required></div>
+        <div class="mb-2"><input id="ev-category" class="form-control" placeholder="Category (Festivent, Sport...)"></div>
+        <div class="mb-2"><input id="ev-type" class="form-control" placeholder="Type (Konzert, Fußball...)"></div>
+        <div class="mb-2"><input id="ev-city" class="form-control" placeholder="City"></div>
+        <div class="mb-2"><input id="ev-venue" class="form-control" placeholder="Venue"></div>
+        <div class="mb-2"><input id="ev-date" type="date" class="form-control"></div>
+        <div class="mb-3"><textarea id="ev-desc" class="form-control" placeholder="Description"></textarea></div>
+        <div class="d-grid"><button class="btn btn-primary" type="submit">Register & Submit Event</button></div>
+      </form>
+    </div>
+    <div class="col-md-5">
+      <h5>Login</h5>
+      <div class="card p-3 mb-3">
+        <div class="mb-2"><input id="login-email" class="form-control" placeholder="E-Mail"></div>
+        <div class="mb-2"><input id="login-pass" type="password" class="form-control" placeholder="Passwort"></div>
+        <div class="d-grid"><button class="btn btn-outline-primary" id="loginBtn">Login</button></div>
+      </div>
+      <h6>Admin login</h6>
+      <p class="small-muted">Click to access admin panel</p>
+      <div class="d-grid"><button class="btn btn-danger" id="adminLoginBtn">Admin Login</button></div>
+    </div>
+  </div>
+`; }
+
+function attachRegisterEvents(){
+  // Customer registration + send email
+  document.getElementById('ownerForm').addEventListener('submit',e=>{
+    e.preventDefault();
+    const email=document.getElementById('owner-email').value.trim().toLowerCase();
+    const pass=document.getElementById('owner-pass').value;
+    if(!email||!pass){ alert('Please fill all required fields'); return; }
+
+    const users=loadUsers();
+    let user=users.find(u=>u.email===email);
+    if(!user){
+      user={email, passHash: sha256(pass), role:'customer'};
+      users.push(user); saveUsers(users);
+      setCurrentUser(email);
+      sendCustomerEmail(email, pass);
+      alert('Registration successful! Check your email for login credentials.');
+    } else {
+      if(user.passHash!==sha256(pass)){ alert('Incorrect password'); return; }
+      setCurrentUser(email);
+    }
+  });
+
+  // Customer login
+  document.getElementById('loginBtn').addEventListener('click',()=>{
+    const email=document.getElementById('login-email').value.trim().toLowerCase();
+    const pass=document.getElementById('login-pass').value;
+    const user=loadUsers().find(u=>u.email===email && u.role==='customer');
+    if(!user){ alert('No customer found with this email'); return; }
+    if(user.passHash!==sha256(pass)){ alert('Incorrect password'); return; }
+    setCurrentUser(email);
+    alert('Customer logged in successfully');
+  });
+
+  // Admin login (no credentials)
+  document.getElementById('adminLoginBtn').addEventListener('click',()=>{
+    const admin=loadUsers().find(u=>u.role==='admin');
+    setCurrentUser(admin.email);
+    alert('Admin logged in successfully');
+  });
+}
+
+/* ---------- Email sending ---------- */
+function sendCustomerEmail(email, password) {
+  const serviceID = "YOUR_SERVICE_ID";   // replace
+  const templateID = "YOUR_TEMPLATE_ID"; // replace
+  const templateParams = { user_email: email, user_password: password };
+  emailjs.send(serviceID, templateID, templateParams)
+    .then(()=>console.log("Email sent to", email))
+    .catch(err=>{console.error(err); alert('Email could not be sent'); });
+}
+
+/* ---------- Contact ---------- */
+function renderContact(){ return `
+<div class="card p-4">
+  <h2>Contact Us</h2>
+  <form id="contactForm">
+    <div class="mb-2"><input class="form-control" id="c-name" placeholder="Name *" required></div>
+    <div class="mb-2"><input class="form-control" id="c-email" placeholder="Email *" required></div>
+    <div class="mb-2"><input class="form-control" id="c-mobile" placeholder="Mobile"></div>
+    <div class="mb-2">
+      <select class="form-select" id="c-role">
+        <option>You are a *</option>
+        <option>Customer</option>
+        <option>Event Owner</option>
+        <option>Partner</option>
+      </select>
+    </div>
+    <div class="mb-3"><textarea class="form-control" id="c-msg" placeholder="Comment *" required></textarea></div>
+    <button class="btn btn-primary">Submit</button>
+  </form>
+</div>
+`; }
+
+document.addEventListener('submit',function(e){
+  if(e.target.id==='contactForm'){
+    e.preventDefault();
+    const entry={
+      name:document.getElementById('c-name').value,
+      email:document.getElementById('c-email').value,
+      mobile:document.getElementById('c-mobile').value,
+      role:document.getElementById('c-role').value,
+      message:document.getElementById('c-msg').value,
+      date:new Date().toISOString()
+    };
+    const list=loadContacts();
+    list.push(entry);
+    saveContacts(list);
+    alert('Your message has been submitted. Thank you!');
+    e.target.reset();
+  }
+});
+
+/* ---------- Misc ---------- */
+function renderCareers(){ return `<div class="card p-4"><h2>Careers</h2><p class="small-muted">Coming soon</p></div>`; }
+function renderPress(){ return `<div class="card p-4"><h2>Press</h2><p class="small-muted">Coming soon</p></div>`; }
+function renderForbidden(){ return `<div class="alert alert-danger">Access denied</div>`; }
+function openAuthModal(){ alert('Login modal placeholder'); }
+function logout(){ setCurrentUser(null); alert('Logged out'); }
+function bookDemo(title){ alert('Buchung für '+decodeURIComponent(title)+' (Demo)'); }
+
+/* ---------- Initial render ---------- */
+render();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
